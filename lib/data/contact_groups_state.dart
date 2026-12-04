@@ -12,11 +12,31 @@ final class ContactGroupsLoading extends ContactGroupsState {
 }
 
 final class ContactGroupsLoaded extends ContactGroupsState {
-  const ContactGroupsLoaded(this.groups);
+  const ContactGroupsLoaded(
+    this.groups, {
+    this.isSaving = false,
+    this.saveError,
+  });
+
   final List<ContactGroup> groups;
+  final bool isSaving;
+  final String? saveError;
+
+  ContactGroupsLoaded copyWith({
+    List<ContactGroup>? groups,
+    bool? isSaving,
+    String? saveError,
+    bool clearSaveError = false,
+  }) {
+    return ContactGroupsLoaded(
+      groups ?? this.groups,
+      isSaving: isSaving ?? this.isSaving,
+      saveError: clearSaveError ? null : (saveError ?? this.saveError),
+    );
+  }
 
   @override
-  List<Object?> get props => [groups];
+  List<Object?> get props => [groups, isSaving, saveError];
 }
 
 final class ContactGroupsError extends ContactGroupsState {

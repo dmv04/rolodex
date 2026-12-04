@@ -1,9 +1,11 @@
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rolodex/data/api/api_failure.dart';
 import 'package:rolodex/data/contact.dart';
 import 'package:rolodex/data/contact_group.dart';
 import 'package:rolodex/data/contact_groups_cubit.dart';
 import 'package:rolodex/data/contact_groups_state.dart';
+import 'package:rolodex/data/contacts_repository.dart';
 import 'package:rolodex/data/fake_contacts_repository.dart';
 
 void main() {
@@ -11,7 +13,7 @@ void main() {
     FakeContactsRepository(delay: Duration.zero, shouldFail: () => fail),
   );
 
-  const errorState = ContactGroupsError('Не удалось загрузить контакты');
+  const errorState = ContactGroupsError('Нет соединения с интернетом');
 
   test('начальное состояние — Loading', () async {
     final cubit = buildCubit();
@@ -35,6 +37,17 @@ void main() {
       build: () => buildCubit(fail: true),
       act: (cubit) => cubit.loadContactGroups(),
       expect: () => [const ContactGroupsLoading(), errorState],
+    );
+
+    blocTest<ContactGroupsCubit, ContactGroupsState>(
+      'ошибка сервера: показывает сообщение из ApiFailure',
+      build: () =>
+          ContactGroupsCubit(_FailingRepository(const ServerFailure(500))),
+      act: (cubit) => cubit.loadContactGroups(),
+      expect: () => [
+        const ContactGroupsLoading(),
+        const ContactGroupsError('Сервер временно недоступен'),
+      ],
     );
 
     blocTest<ContactGroupsCubit, ContactGroupsState>(
@@ -69,18 +82,49 @@ void main() {
       seed: () => ContactGroupsLoaded(generateSeedData()),
       act: (cubit) => cubit.addContact(newContact, groupId: 1),
       expect: () => [
+        isA<ContactGroupsLoaded>().having((s) => s.isSaving, 'isSaving', true),
         isA<ContactGroupsLoaded>()
+            .having((s) => s.isSaving, 'isSaving', false)
             .having(
-              (s) => s.groups[0].contacts,
+              (s) => s.groups[0].contacts.map((c) => c.fullName),
               'все контакты',
-              contains(newContact),
+              contains('Иван Иванов'),
             )
-            .having((s) => s.groups[1].contacts, 'друзья', contains(newContact))
             .having(
-              (s) => s.groups[2].contacts,
+              (s) => s.groups[1].contacts.map((c) => c.fullName),
+              'друзья',
+              contains('Иван Иванов'),
+            )
+            .having(
+              (s) => s.groups[2].contacts.map((c) => c.fullName),
               'работа',
-              isNot(contains(newContact)),
+              isNot(contains('Иван Иванов')),
             ),
+      ],
+    );
+
+    blocTest<ContactGroupsCubit, ContactGroupsState>(
+      'ошибка сохранения: список остаётся, saveError заполняется',
+      build: () => ContactGroupsCubit(
+        FakeContactsRepository(
+          delay: Duration.zero,
+          shouldFail: () => false,
+          shouldFailCreate: () => true,
+        ),
+      ),
+      seed: () => ContactGroupsLoaded(generateSeedData()),
+      act: (cubit) => cubit.addContact(newContact, groupId: 1),
+      expect: () => [
+        isA<ContactGroupsLoaded>().having((s) => s.isSaving, 'isSaving', true),
+        isA<ContactGroupsLoaded>()
+            .having((s) => s.isSaving, 'isSaving', false)
+            .having(
+              (s) => s.saveError,
+              'saveError',
+              'Нет соединения с интернетом',
+            )
+            .having((s) => s.groups[0].contacts, 'все контакты', hasLength(51))
+            .having((s) => s.groups[1].contacts, 'друзья', hasLength(1)),
       ],
     );
 
@@ -113,4 +157,16 @@ void main() {
       await cubit.close();
     });
   });
+}
+
+class _FailingRepository implements ContactsRepository {
+  _FailingRepository(this.failure);
+
+  final ApiFailure failure;
+
+  @override
+  Future<List<ContactGroup>> fetchGroups() async => throw failure;
+
+  @override
+  Future<Contact> createContact(Contact contact) async => throw failure;
 }

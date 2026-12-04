@@ -44,7 +44,7 @@ void main() {
 
       await pumpGroupsScreen(tester, repo);
 
-      expect(find.text('Не удалось загрузить контакты'), findsOneWidget);
+      expect(find.text('Нет соединения с интернетом'), findsOneWidget);
       expect(find.text('Повторить'), findsOneWidget);
       expect(find.byType(CupertinoActivityIndicator), findsNothing);
       expect(find.text('Друзья'), findsNothing);
@@ -66,7 +66,7 @@ void main() {
       await tester.tap(find.text('Повторить'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Не удалось загрузить контакты'), findsNothing);
+      expect(find.text('Нет соединения с интернетом'), findsNothing);
       expect(find.byType(CupertinoActivityIndicator), findsNothing);
       expect(find.text('Друзья'), findsOneWidget);
     });
@@ -85,7 +85,7 @@ void main() {
       expect(find.text('51'), findsOneWidget);
 
       expect(find.byType(CupertinoActivityIndicator), findsNothing);
-      expect(find.text('Не удалось загрузить контакты'), findsNothing);
+      expect(find.text('Нет соединения с интернетом'), findsNothing);
     });
   });
 }
