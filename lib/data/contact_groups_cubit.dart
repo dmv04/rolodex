@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:rolodex/data/api/api_failure.dart';
 import 'package:rolodex/data/contact.dart';
 import 'package:rolodex/data/contact_group.dart';
 import 'package:rolodex/data/contact_groups_state.dart';
@@ -17,16 +18,38 @@ class ContactGroupsCubit extends Cubit<ContactGroupsState> {
       final groups = await _repository.fetchGroups();
       if (isClosed) return;
       emit(ContactGroupsLoaded(groups));
-    } on ContactsLoadException {
+    } on ApiFailure catch (failure) {
       if (isClosed) return;
-      emit(const ContactGroupsError('Не удалось загрузить контакты'));
+      emit(ContactGroupsError(failure.message));
     }
   }
 
-  void addContact(Contact contact, {required int groupId}) {
+  Future<void> addContact(Contact contact, {required int groupId}) async {
     final current = state;
-    if (current is! ContactGroupsLoaded) return;
+    if (current is! ContactGroupsLoaded || current.isSaving) return;
 
+    emit(current.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      final saved = await _repository.createContact(contact);
+      if (isClosed) return;
+
+      final latest = state;
+      if (latest is! ContactGroupsLoaded) return;
+      emit(_loadedWith(latest, saved, groupId: groupId));
+    } on ApiFailure catch (failure) {
+      if (isClosed) return;
+
+      final latest = state;
+      if (latest is! ContactGroupsLoaded) return;
+      emit(latest.copyWith(isSaving: false, saveError: failure.message));
+    }
+  }
+
+  ContactGroupsLoaded _loadedWith(
+    ContactGroupsLoaded current,
+    Contact contact, {
+    required int groupId,
+  }) {
     final updated = [
       for (final group in current.groups)
         if (group.id == 0 || group.id == groupId)
@@ -40,7 +63,7 @@ class ContactGroupsCubit extends Cubit<ContactGroupsState> {
         else
           group,
     ];
-    emit(ContactGroupsLoaded(updated));
+    return ContactGroupsLoaded(updated, isSaving: false);
   }
 
   int nextContactId() {
