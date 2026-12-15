@@ -6,7 +6,9 @@
 - **Этап 3. Flutter Core**: несколько экранов с навигацией и форма ввода
   с валидацией;
 - **Этап 4. State Management**: загрузка данных с состояниями «загрузка /
-  данные / ошибка» на Cubit (`flutter_bloc`).
+  данные / ошибка» на Cubit (`flutter_bloc`);
+- **Этап 5. REST API**: загрузка контактов с сервера, отправка нового
+  контакта и обработка сетевых/серверных ошибок.
 
 ## Экраны
 
@@ -63,26 +65,27 @@
 ### Схема
 
 ```
-FakeContactsRepository ──► ContactGroupsCubit ──emit(state)──► BlocBuilder ──► экраны
-   (задержка 1.5 с,          loadContactGroups()                 GroupsScreen
-    ошибка в 30% случаев)    addContact()                        ContactsScreen
-                             nextContactId()
+ContactsRepository ──► ContactGroupsCubit ──emit(state)──► BlocBuilder ──► экраны
+ (API или fake)          loadContactGroups()                 GroupsScreen
+                         addContact()                        ContactsScreen
+                         nextContactId()
 ```
 
 | Слой | Файл | Ответственность |
 |---|---|---|
-| Репозиторий | `lib/data/contacts_repository.dart` | интерфейс `ContactsRepository` и `ContactsLoadException` |
-| Фейковая реализация | `lib/data/fake_contacts_repository.dart` | имитирует сеть: задержка и случайная ошибка, оба параметра настраиваются |
-| Состояния | `lib/data/contact_groups_state.dart` | `sealed class ContactGroupsState`: `Loading`, `Loaded(groups)`, `Error(message)` |
+| Интерфейс | `lib/data/contacts_repository.dart` | `fetchGroups()` и `createContact(Contact)` |
+| Реализация API | `lib/data/contacts_api_repository.dart` | `GET /users?limit=0`, `POST /users/add`, маппинг JSON в `Contact` |
+| Фейковая реализация | `lib/data/fake_contacts_repository.dart` | имитирует сеть: задержка и случайная ошибка загрузки/сохранения |
+| Состояния | `lib/data/contact_groups_state.dart` | `Loading`, `Loaded(groups, isSaving, saveError)`, `Error(message)` |
 | Cubit | `lib/data/contact_groups_cubit.dart` | загрузка групп, добавление контакта, следующий id |
-| UI | `lib/screens/groups_screen.dart`, `contacts_screen.dart` | `BlocBuilder` и исчерпывающий `switch` по состоянию |
+| UI | `lib/screens/groups_screen.dart`, `contacts_screen.dart` | `BlocBuilder`, `BlocListener`, исчерпывающий `switch` по состоянию |
 
 ### Состояния экрана «Списки»
 
 | Состояние | Что видит пользователь |
 |---|---|
 | `ContactGroupsLoading` | индикатор загрузки |
-| `ContactGroupsError` | «Не удалось загрузить контакты» и кнопка «Повторить» |
+| `ContactGroupsError` | сообщение из `ApiFailure` и кнопка «Повторить» |
 | `ContactGroupsLoaded` | группы контактов со счётчиками |
 
 | Загрузка | Ошибка | Данные |
@@ -119,17 +122,92 @@ runApp(RolodexApp(repository: FakeContactsRepository(shouldFail: () => true)));
 ```
 
 После изменения `main()` нужен hot restart (`R`), hot reload его не применит.
+С этапа 5 основной репозиторий — `ContactsApiRepository`; этот способ остаётся
+для проверки сценария с fake.
+
+## Работа с REST API (этап 5)
+
+Данные загружаются с [dummyjson.com](https://dummyjson.com), новый контакт
+отправляется POST-запросом. HTTP-слой отделён от Cubit: UI не знает про
+`http`, статусы и `statusCode`.
+
+### Endpoint'ы
+
+| Метод | URL | Назначение | Успешный ответ |
+|---|---|---|---|
+| `GET` | `/users?limit=0` | все контакты | `200`, объект с массивом `users` |
+| `POST` | `/users/add` | создать контакт | `201`, созданный контакт с `id` |
+
+Базовый URL по умолчанию — `https://dummyjson.com`. Его можно переопределить:
+
+```bash
+flutter run --dart-define=API_BASE_URL=https://dummyjson.com
+```
+
+### Слои
+
+| Файл | Ответственность |
+|---|---|
+| `lib/data/api/api_client.dart` | транспорт: URL, timeout, заголовки, статусы, JSON, `utf8.decode` |
+| `lib/data/api/api_failure.dart` | `sealed ApiFailure`: `NetworkFailure`, `TimeoutFailure`, `ServerFailure`, `RequestFailure`, `ParseFailure` |
+| `lib/data/contacts_api_repository.dart` | `ContactsRepository` поверх `ApiClient`; плоский список `users` превращает в группу «Все контакты» |
+| `lib/data/contact.dart` | `fromJson`, `toJson`, `toCreateJson` (без `id`) |
+| `lib/data/contact_groups_cubit.dart` | `loadContactGroups`, `addContact`, `isSaving`, `saveError` |
+
+### Обработка ошибок
+
+| Ситуация | Исключение | Что видит пользователь |
+|---|---|---|
+| нет сети / соединение оборвалось | `NetworkFailure` | «Нет соединения с интернетом» |
+| истёк timeout | `TimeoutFailure` | «Сервер не ответил вовремя» |
+| ответ 5xx | `ServerFailure` | «Сервер временно недоступен» |
+| ответ 4xx | `RequestFailure` | сообщение сервера или «Запрос отклонён сервером» |
+| некорректный JSON/структура | `ParseFailure` | «Сервер вернул неожиданный ответ» |
+
+При сохранении Cubit не заменяет список ошибкой: он оставляет
+`ContactGroupsLoaded`, выставляет `isSaving: false` и заполняет `saveError`.
+`ContactsScreen` показывает диалог, а данные остаются на экране.
+
+### Ограничения dummyjson
+
+- `POST /users/add` не сохраняет контакт на сервере: ответ приходит с `id: 209`,
+  но после перезапуска/повторной загрузки его там нет;
+- групп «Друзья» и «Работа» в API нет — они остаются локальными;
+- при каждом добавлении dummyjson возвращает один и тот же `id`, поэтому
+  уникальность id в учебном приложении не гарантируется.
+
+### Как проверить ошибки
+
+- сеть: отключи интернет и нажми «Повторить»;
+- сервер/timeout: подмени `ApiClient`/`MockClient` в тестах;
+- сохранение: в тестах используй `FakeContactsRepository` с
+  `shouldFailCreate: () => true`.
+
+### Скриншоты этапа 5
+
+| Загрузка | Данные с API |
+|---|---|
+| ![Загрузка](docs/screenshots/Screenshot_8.png) | ![Данные](docs/screenshots/Screenshot_9.png) |
+
+| Контакты из API | Ошибка загрузки |
+|---|---|
+| ![Контакты](docs/screenshots/Screenshot_10.png) | ![Ошибка](docs/screenshots/Screenshot_11.png) |
+
+| Успешное сохранение | Ошибка сохранения |
+|---|---|
+| ![Сохранение](docs/screenshots/Screenshot_12.png) | ![Ошибка сохранения](docs/screenshots/Screenshot_13.png) |
 
 ## Структура
 
 ```
 lib/
   main.dart
-  data/       модели, репозиторий, состояния и cubit
+  data/       модели, репозитории, состояния и cubit
+  data/api/   HTTP-клиент и типы ошибок
   screens/    экраны
   widgets/    строки списков
   utils/      валидаторы
-test/         unit- и widget-тесты
+test/         unit-, widget- и API-тесты
 ```
 
 ## Запуск
@@ -146,9 +224,13 @@ flutter test
 ```
 
 - `validators_test.dart`: все ветки валидаторов;
+- `api_client_test.dart`: GET/POST, query, заголовки, 4xx/5xx, timeout,
+  ошибка транспорта, битый JSON и пустое тело (`MockClient`);
+- `contacts_api_repository_test.dart`: `/users?limit=0`, разбор `users`,
+  POST `/users/add` без `id`, ошибки структуры ответа;
 - `contact_groups_cubit_test.dart`: последовательности состояний при загрузке,
-  ошибке и повторе, закрытие cubit во время загрузки, `addContact`,
-  `nextContactId` (`bloc_test`);
+  ошибке сервера, повторе, закрытии cubit, успешном и неуспешном
+  `addContact`, `nextContactId` (`bloc_test`);
 - `groups_screen_test.dart`: экран «Списки» в состояниях загрузки, ошибки
   и данных, кнопка «Повторить»;
 - `contact_form_test.dart`: ошибки валидации, сохранение и отмена формы;
