@@ -1,6 +1,6 @@
+import 'package:rolodex/data/api/api_client.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:rolodex/data/api/api_client.dart';
 import 'package:rolodex/data/contact_groups_cubit.dart';
 import 'package:rolodex/data/contacts_api_repository.dart';
 import 'package:rolodex/data/contacts_repository.dart';
