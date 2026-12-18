@@ -14,6 +14,30 @@ class Contact {
 
   String get initials => '${firstName[0]}${lastName[0]}'.toUpperCase();
 
+  factory Contact.fromJson(Map<String, dynamic> json) {
+    return Contact(
+      id: json['id'] as int,
+      firstName: json['firstName'],
+      middleName: json['middleName'],
+      lastName: json['lastName'],
+      suffix: json['suffix'],
+      phone: json['phone'],
+      email: json['email'],
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'firstName': firstName,
+    'middleName': middleName,
+    'lastName': lastName,
+    'suffix': suffix,
+    'phone': phone,
+    'email': email,
+  };
+
+  Map<String, dynamic> toCreateJson() => toJson()..remove('id');
+
   final int id;
   final String firstName;
   final String lastName;
