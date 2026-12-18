@@ -8,13 +8,17 @@
 - **Этап 4. State Management**: загрузка данных с состояниями «загрузка /
   данные / ошибка» на Cubit (`flutter_bloc`);
 - **Этап 5. REST API**: загрузка контактов с сервера, отправка нового
-  контакта и обработка сетевых/серверных ошибок.
+  контакта и обработка сетевых/серверных ошибок;
+- **Этап 6. Авторизация и Local Storage**: вход по токену, сохранение сессии,
+  выход из аккаунта и локальный кэш для запуска без сети.
 
 ## Экраны
 
 | Экран | Файл | Что показывает |
 |---|---|---|
-| Списки | `lib/screens/groups_screen.dart` | группы контактов в двух секциях (системная и «Мои списки») с количеством контактов |
+| Вход | `lib/screens/login_screen.dart` | форма логина и пароля, ошибки входа и подсказка демо-доступа |
+| Переключатель сессии | `lib/screens/auth_gate.dart` | проверка сессии, экран входа или списки |
+| Списки | `lib/screens/groups_screen.dart` | группы контактов в двух секциях (системная и «Мои списки») с количеством контактов, кнопка «Выйти» |
 | Контакты группы | `lib/screens/contacts_screen.dart` | контакты группы с разбивкой по первой букве фамилии, кнопка «+» для добавления |
 | Карточка контакта | `lib/screens/contact_detail_screen.dart` | аватар с инициалами, ряд кнопок действий, поля контакта |
 | Новый контакт | `lib/screens/contact_form_screen.dart` | форма с валидацией |
@@ -74,7 +78,7 @@ ContactsRepository ──► ContactGroupsCubit ──emit(state)──► BlocB
 | Слой | Файл | Ответственность |
 |---|---|---|
 | Интерфейс | `lib/data/contacts_repository.dart` | `fetchGroups()` и `createContact(Contact)` |
-| Реализация API | `lib/data/contacts_api_repository.dart` | `GET /users?limit=0`, `POST /users/add`, маппинг JSON в `Contact` |
+| Реализация API | `lib/data/contacts_api_repository.dart` | `GET /users?limit=0&select=...`, `POST /users/add`, маппинг JSON в `Contact` |
 | Фейковая реализация | `lib/data/fake_contacts_repository.dart` | имитирует сеть: задержка и случайная ошибка загрузки/сохранения |
 | Состояния | `lib/data/contact_groups_state.dart` | `Loading`, `Loaded(groups, isSaving, saveError)`, `Error(message)` |
 | Cubit | `lib/data/contact_groups_cubit.dart` | загрузка групп, добавление контакта, следующий id |
@@ -102,7 +106,8 @@ ContactsRepository ──► ContactGroupsCubit ──emit(state)──► BlocB
 - **`Equatable`**: состояния сравниваются по значению, поэтому одинаковые
   состояния не перерисовывают UI, а тесты сравнивают их напрямую.
 - **Внедрение зависимостей**: репозиторий передаётся в cubit через
-  конструктор, а в приложение — через `RolodexApp(repository: ...)`. В тестах
+  конструктор, а в приложение — через
+  `RolodexApp(authRepository: ..., contactsRepository: ...)`. В тестах
   подставляется детерминированный фейк (`delay: Duration.zero`,
   `shouldFail: () => true/false`).
 - **`BlocProvider` над `CupertinoApp`**: cubit доступен на всех экранах,
@@ -122,8 +127,9 @@ runApp(RolodexApp(repository: FakeContactsRepository(shouldFail: () => true)));
 ```
 
 После изменения `main()` нужен hot restart (`R`), hot reload его не применит.
-С этапа 5 основной репозиторий — `ContactsApiRepository`; этот способ остаётся
-для проверки сценария с fake.
+С этапа 5 основной репозиторий — `ContactsApiRepository` (с этапа 6 он
+обёрнут в `CachedContactsRepository`); этот способ остаётся для проверки
+сценария с fake.
 
 ## Работа с REST API (этап 5)
 
@@ -135,7 +141,7 @@ runApp(RolodexApp(repository: FakeContactsRepository(shouldFail: () => true)));
 
 | Метод | URL | Назначение | Успешный ответ |
 |---|---|---|---|
-| `GET` | `/users?limit=0` | все контакты | `200`, объект с массивом `users` |
+| `GET` | `/users?limit=0&select=id,firstName,lastName,phone,email` | все контакты | `200`, объект с массивом `users` |
 | `POST` | `/users/add` | создать контакт | `201`, созданный контакт с `id` |
 
 Базовый URL по умолчанию — `https://dummyjson.com`. Его можно переопределить:
@@ -197,13 +203,106 @@ flutter run --dart-define=API_BASE_URL=https://dummyjson.com
 |---|---|
 | ![Сохранение](docs/screenshots/Screenshot_12.png) | ![Ошибка сохранения](docs/screenshots/Screenshot_13.png) |
 
+## Авторизация и Local Storage (этап 6)
+
+Приложение требует входа, хранит токены в защищённом хранилище, а профиль
+и контакты — в локальном кэше. Если сеть пропала после успешного входа,
+сессия и контакты восстанавливаются из кэша.
+
+### Демо-доступ
+
+```text
+Логин:  emilys
+Пароль: emilyspass
+```
+
+### Поток авторизации
+
+```
+POST /auth/login ──► токены в Secure Storage + профиль в кэш
+                         │
+GET /auth/me (Bearer) ◄──┴── проверка при запуске
+      ├─ 200 ──► AuthAuthenticated ──► Списки
+      ├─ 401 ──► очистка сессии ──► Вход
+      └─ нет сети / timeout / 5xx ──► кэшированный профиль ──► Списки
+```
+
+| Состояние `AuthCubit` | Что видит пользователь |
+|---|---|
+| `AuthChecking` | индикатор проверки сессии |
+| `AuthUnauthenticated(message)` | экран входа, при необходимости с сообщением об ошибке |
+| `AuthLoggingIn` | экран входа с индикатором в кнопке «Войти» |
+| `AuthAuthenticated(user)` | экран «Списки» и кнопка «Выйти» |
+
+### Endpoint'ы
+
+| Метод | URL | Назначение | Успешный ответ |
+|---|---|---|---|
+| `POST` | `/auth/login` | вход по `username` и `password` | `200`, профиль + `accessToken`, `refreshToken` |
+| `GET` | `/auth/me` | проверка сессии по `Authorization: Bearer <token>` | `200`, профиль пользователя |
+| `POST` | `/auth/logout` | уведомить сервер о выходе | `200` |
+
+### Что и где хранится
+
+| Данные | Хранилище | Ключ | Очищается при выходе |
+|---|---|---|---|
+| `accessToken`, `refreshToken` | `flutter_secure_storage` (`SecureTokenStorage`) | `access_token`, `refresh_token` | да |
+| Профиль `AuthUser` (без токенов) | `SharedPreferencesAsync` (`SharedPreferencesAuthUserCache`) | `auth_user_cache_v1` | да |
+| Список контактов | `SharedPreferencesAsync` (`SharedPreferencesContactsCache`) | `contacts_cache_v1` | да |
+
+Пароль нигде не сохраняется. Токены не попадают в обычный кэш
+`SharedPreferences`. `refreshToken` сохраняется на будущее, но автообновление
+токена в рамках этапа не реализовано: при `401` сессия очищается и
+приложение возвращает на экран входа.
+
+### Офлайн-режим
+
+- `AuthRepository.restoreSession()` читает `accessToken`, вызывает
+  `/auth/me`; при `NetworkFailure`, `TimeoutFailure` или `ServerFailure`
+  возвращает профиль из кэша. `ParseFailure` и прочие ошибки не маскируются
+  кэшем, а `401` очищает токены, профиль и контакты.
+- `CachedContactsRepository` оборачивает `ContactsApiRepository`: при
+  успешной загрузке сохраняет контакты, при сетевых ошибках отдаёт
+  закэшированный список, а `401` и ошибки парсинга пробрасывает наружу.
+- После успешного `POST /users/add` новый контакт добавляется в кэш, если
+  кэш уже существует.
+- Выход («Выйти» → подтверждение) сначала очищает токены, профиль и
+  контакты локально, затем в фоне отправляет `POST /auth/logout`; ошибка
+  сервера локальный выход не отменяет.
+- Битый JSON в кэше очищается, приложение ведёт себя так, как будто кэша
+  нет.
+
+### Ограничения dummyjson
+
+- `POST /auth/logout` не отзывает токен на сервере: dummyjson не хранит
+  серверные сессии, поэтому выход выполняется локальной очисткой;
+- `POST /users/add` не сохраняет контакт на сервере, поэтому после
+  перезагрузки списка с сервера добавленный контакт исчезнет и из кэша;
+- `GET /users` с `select` возвращает только нужные поля контакта и работает
+  заметно быстрее полного ответа `/users`.
+
+### Скриншоты этапа 6
+
+| Экран входа | Ошибка входа |
+|---|---|
+| ![Вход](docs/screenshots/Screenshot_14.png) | ![Ошибка входа](docs/screenshots/Screenshot_15.png) |
+
+| Списки после входа | Подтверждение выхода |
+|---|---|
+| ![Списки после входа](docs/screenshots/Screenshot_16.png) | ![Подтверждение выхода](docs/screenshots/Screenshot_17.png) |
+
+| Офлайн-запуск: кэш контактов | Офлайн-запуск: список контактов |
+|---|---|
+| ![Офлайн-кэш](docs/screenshots/Screenshot_18.png) | ![Офлайн-контакты](docs/screenshots/Screenshot_19.png) |
+
 ## Структура
 
 ```
 lib/
   main.dart
-  data/       модели, репозитории, состояния и cubit
+  data/       модели, репозитории, состояния, cubit и кэши
   data/api/   HTTP-клиент и типы ошибок
+  data/auth/  AuthApi, AuthRepository, AuthUser и TokenStorage
   screens/    экраны
   widgets/    строки списков
   utils/      валидаторы
@@ -226,12 +325,24 @@ flutter test
 - `validators_test.dart`: все ветки валидаторов;
 - `api_client_test.dart`: GET/POST, query, заголовки, 4xx/5xx, timeout,
   ошибка транспорта, битый JSON и пустое тело (`MockClient`);
-- `contacts_api_repository_test.dart`: `/users?limit=0`, разбор `users`,
-  POST `/users/add` без `id`, ошибки структуры ответа;
+- `contacts_api_repository_test.dart`: `/users?limit=0&select=...`, разбор
+  `users`, POST `/users/add` без `id`, ошибки структуры ответа;
 - `contact_groups_cubit_test.dart`: последовательности состояний при загрузке,
   ошибке сервера, повторе, закрытии cubit, успешном и неуспешном
   `addContact`, `nextContactId` (`bloc_test`);
 - `groups_screen_test.dart`: экран «Списки» в состояниях загрузки, ошибки
   и данных, кнопка «Повторить»;
 - `contact_form_test.dart`: ошибки валидации, сохранение и отмена формы;
-- `app_flow_test.dart`: сквозной сценарий добавления контакта в группу.
+- `app_flow_test.dart`: сквозной сценарий добавления контакта в группу;
+- `auth_repository_test.dart`: вход, сохранение токенов и профиля, `/auth/me`,
+  `401`, офлайн-кэш, `ParseFailure` без маскировки, logout и очистка кэшей
+  (`MockClient`, fake-хранилища);
+- `auth_cubit_test.dart`: состояния `AuthCubit` при проверке сессии, входе,
+  ошибке и выходе (`bloc_test`);
+- `auth_flow_test.dart`: экран входа, успешный вход, ошибка, подтверждение и
+  отмена выхода;
+- `cached_contacts_repository_test.dart`: запись в кэш, fallback при сетевых
+  ошибках, проброс `401`/`ParseFailure`, обновление кэша после создания
+  контакта;
+- `local_caches_test.dart`: сериализация, очистка и битые данные в
+  `SharedPreferencesAsync`-кэшах профиля и контактов.

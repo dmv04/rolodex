@@ -4,13 +4,20 @@ import 'package:rolodex/data/contacts_repository.dart';
 import 'package:rolodex/data/fake_contacts_repository.dart';
 import 'package:rolodex/main.dart';
 
+import 'support/fake_auth_repository.dart';
+
 void main() {
   Future<void> pumpGroupsScreen(
     WidgetTester tester,
     ContactsRepository repo, {
     bool settle = true,
   }) async {
-    await tester.pumpWidget(RolodexApp(repository: repo));
+    await tester.pumpWidget(
+      RolodexApp(
+        authRepository: FakeAuthRepository(),
+        contactsRepository: repo,
+      ),
+    );
     if (settle) {
       await tester.pumpAndSettle();
     }

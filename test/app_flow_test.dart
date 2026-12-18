@@ -3,11 +3,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rolodex/data/fake_contacts_repository.dart';
 import 'package:rolodex/main.dart';
 
+import 'support/fake_auth_repository.dart';
+
 void main() {
   testWidgets('добавление контакта в «Друзья»', (tester) async {
     await tester.pumpWidget(
       RolodexApp(
-        repository: FakeContactsRepository(
+        authRepository: FakeAuthRepository(),
+        contactsRepository: FakeContactsRepository(
           delay: Duration.zero,
           shouldFail: () => false,
         ),
@@ -37,7 +40,8 @@ void main() {
   ) async {
     await tester.pumpWidget(
       RolodexApp(
-        repository: FakeContactsRepository(
+        authRepository: FakeAuthRepository(),
+        contactsRepository: FakeContactsRepository(
           delay: Duration.zero,
           shouldFail: () => false,
           shouldFailCreate: () => true,

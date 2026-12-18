@@ -28,14 +28,26 @@ class ApiClient {
     'Content-Type': 'application/json; charset=utf-8',
   };
 
-  Future<Object?> get(String path, {Map<String, String>? query}) =>
-      _send(() => _client.get(_uri(path, query), headers: _acceptHeaders));
+  Future<Object?> get(
+    String path, {
+    Map<String, String>? query,
+    Map<String, String>? headers,
+  }) => _send(
+    () => _client.get(
+      _uri(path, query),
+      headers: {..._acceptHeaders, ...?headers},
+    ),
+  );
 
-  Future<Object?> post(String path, {Object? body}) => _send(
+  Future<Object?> post(
+    String path, {
+    Object? body,
+    Map<String, String>? headers,
+  }) => _send(
     () => _client.post(
       _uri(path, null),
-      headers: _jsonHeaders,
-      body: jsonEncode(body),
+      headers: {..._jsonHeaders, ...?headers},
+      body: body == null ? null : jsonEncode(body),
     ),
   );
 

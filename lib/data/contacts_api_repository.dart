@@ -12,7 +12,10 @@ class ContactsApiRepository implements ContactsRepository {
   @override
   Future<List<ContactGroup>> fetchGroups() async {
     try {
-      final body = await _api.get('/users', query: {'limit': '0'});
+      final body = await _api.get(
+        '/users',
+        query: {'limit': '0', 'select': 'id,firstName,lastName,phone,email'},
+      );
       final users = (body as Map<String, dynamic>)['users'] as List<dynamic>;
       final contacts = users
           .map((e) => Contact.fromJson(e as Map<String, dynamic>))

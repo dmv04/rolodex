@@ -24,6 +24,10 @@ void main() {
             expect(request.method, 'GET');
             expect(request.url.path, '/users');
             expect(request.url.queryParameters['limit'], '0');
+            expect(
+              request.url.queryParameters['select'],
+              'id,firstName,lastName,phone,email',
+            );
 
             return http.Response(
               jsonEncode({
